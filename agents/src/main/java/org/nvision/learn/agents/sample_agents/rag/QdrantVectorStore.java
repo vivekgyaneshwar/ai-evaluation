@@ -156,13 +156,14 @@ public class QdrantVectorStore {
     }
 
     private void deleteSource(String source) {
+        Map<String, Object> sourceCondition = Map.of(
+                "key", "source",
+                "match", Map.of("value", source));
+        Map<String, Object> filter = Map.of("must", List.of(sourceCondition));
         restClient.post()
                 .uri("/collections/{collection}/points/delete?wait=true", collection)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("filter", Map.of(
-                        "must", List.of(Map.of(
-                                "key", "source",
-                                "match", Map.of("value", source))))))
+                .body(Map.of("filter", filter))
                 .retrieve()
                 .toBodilessEntity();
     }
