@@ -1,6 +1,8 @@
 package org.nvision.learn.agents.sample_agents.rag;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
@@ -16,6 +18,8 @@ import java.util.UUID;
 
 @Service
 public class QdrantVectorStore {
+
+    private static final Logger log = LoggerFactory.getLogger(QdrantVectorStore.class);
 
     private final RestClient restClient;
     private final String collection;
@@ -44,6 +48,7 @@ public class QdrantVectorStore {
             if (collectionReady) {
                 return;
             }
+            boolean created = false;
             try {
                 JsonNode response = restClient.get()
                         .uri("/collections/{collection}", collection)
@@ -67,8 +72,14 @@ public class QdrantVectorStore {
                                 "distance", "Cosine")))
                         .retrieve()
                         .toBodilessEntity();
+                created = true;
             }
             collectionReady = true;
+            if (created) {
+                log.info("Created Qdrant collection={} vectorDimensions={}", collection, vectorDimensions);
+            } else {
+                log.debug("Validated Qdrant collection={} vectorDimensions={}", collection, vectorDimensions);
+            }
         }
     }
 
@@ -98,6 +109,7 @@ public class QdrantVectorStore {
                 .body(Map.of("points", points))
                 .retrieve()
                 .toBodilessEntity();
+        log.info("Replaced Qdrant source={} category={} chunks={}", source, category, chunks.size());
     }
 
     public List<RetrievedChunk> search(List<Float> vector, int limit) {
@@ -106,6 +118,7 @@ public class QdrantVectorStore {
 
     public List<RetrievedChunk> search(List<Float> vector, int limit, String category) {
         ensureCollection();
+        log.debug("Searching Qdrant collection={} limit={} category={}", collection, limit, category);
         JsonNode response = restClient.post()
                 .uri("/collections/{collection}/points/query", collection)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -125,6 +138,7 @@ public class QdrantVectorStore {
             }
             results.add(new RetrievedChunk(payload.get("source").asText(), payload.get("text").asText()));
         }
+        log.debug("Qdrant search returned {} chunk(s)", results.size());
         return List.copyOf(results);
     }
 

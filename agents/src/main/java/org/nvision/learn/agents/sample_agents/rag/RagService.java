@@ -15,6 +15,8 @@ import dev.langchain4j.service.Result;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -31,6 +33,7 @@ import java.util.stream.Stream;
 @Service
 public class RagService {
 
+    private static final Logger log = LoggerFactory.getLogger(RagService.class);
     private static final int EMBEDDING_BATCH_SIZE = 20;
     private static final String POLICY_DIRECTORY = "policies";
     private static final String POLICY_CATEGORY = "policy";
@@ -66,6 +69,7 @@ public class RagService {
     }
 
     public IngestResult ingest() throws IOException {
+        log.info("Starting RAG document ingestion from {}", documentsDirectory);
         if (!Files.isDirectory(documentsDirectory)) {
             throw new IllegalStateException("RAG documents directory does not exist: " + documentsDirectory);
         }
@@ -79,22 +83,26 @@ public class RagService {
                     .toList();
         }
         if (documents.isEmpty()) {
+            log.warn("No supported RAG documents found in {}", documentsDirectory);
             throw new IllegalStateException("No PDF, Markdown, or text documents found in " + documentsDirectory);
         }
+        log.info("Found {} supported documents to ingest", documents.size());
 
         vectorStore.ensureCollection();
         int indexedFiles = 0;
         int indexedChunks = 0;
         int skippedFiles = 0;
         for (Path document : documents) {
+            String source = documentsDirectory.relativize(document).toString().replace('\\', '/');
+            log.debug("Processing RAG document source={}", source);
             String text = extractText(document);
             List<String> chunks = chunker.split(text);
             if (chunks.isEmpty()) {
+                log.warn("Skipping RAG document with no extractable chunks: source={}", source);
                 skippedFiles++;
                 continue;
             }
 
-            String source = documentsDirectory.relativize(document).toString().replace('\\', '/');
             List<List<Float>> vectors = embedDocument(source, chunks);
             vectorStore.replaceSource(source, categoryForSource(source), chunks, vectors);
             indexedFiles++;
@@ -102,9 +110,13 @@ public class RagService {
         }
 
         if (indexedFiles == 0) {
+            log.warn("RAG ingestion completed without indexing any documents from {}", documentsDirectory);
             throw new IllegalStateException("No extractable text found in documents under " + documentsDirectory);
         }
-        return new IngestResult(indexedFiles, indexedChunks, skippedFiles);
+        IngestResult result = new IngestResult(indexedFiles, indexedChunks, skippedFiles);
+        log.info("Completed RAG document ingestion: indexedFiles={} indexedChunks={} skippedFiles={}",
+                result.indexedFiles(), result.indexedChunks(), result.skippedFiles());
+        return result;
     }
 
     public RagAnswer answer(String question) {
@@ -120,6 +132,7 @@ public class RagService {
             throw new IllegalArgumentException("Question must not be blank");
         }
 
+        log.info("Starting {} RAG question answering", category == null ? "general" : "policy");
         Result<String> response = assistant(category).answer(question);
         String answer = response.content();
         if (answer == null || answer.isBlank()) {
@@ -133,6 +146,8 @@ public class RagService {
                 .map(RagService::sourceFrom)
                 .distinct()
                 .toList();
+        log.info("Completed {} RAG question answering with {} source(s)",
+                category == null ? "general" : "policy", sources.size());
         return new RagAnswer(answer, sources);
     }
 
@@ -184,14 +199,17 @@ public class RagService {
     }
 
     private List<Content> retrieveContent(Query query, String category) {
+        log.debug("Retrieving RAG context: category={} topK={}", category, topK);
         List<Float> queryVector = embedQuery(query.text());
         List<QdrantVectorStore.RetrievedChunk> matches = vectorStore.search(queryVector, topK, category);
         if (matches.isEmpty()) {
             String message = category == null
                     ? "No RAG passages found; ingest documents before asking questions"
                     : "No policy passages found; ingest documents from the policies directory before asking questions";
+            log.warn("RAG retrieval returned no passages: category={}", category);
             throw new IllegalStateException(message);
         }
+        log.debug("Retrieved {} RAG passage(s): category={}", matches.size(), category);
 
         return matches.stream()
                 .map(match -> Content.from(TextSegment.from(
@@ -233,6 +251,7 @@ public class RagService {
     }
 
     private List<List<Float>> embedDocument(String source, List<String> chunks) {
+        log.debug("Creating document embeddings: source={} chunks={}", source, chunks.size());
         List<List<Float>> vectors = new ArrayList<>(chunks.size());
         for (int start = 0; start < chunks.size(); start += EMBEDDING_BATCH_SIZE) {
             List<String> batch = chunks.subList(start, Math.min(start + EMBEDDING_BATCH_SIZE, chunks.size()))
@@ -258,6 +277,7 @@ public class RagService {
     }
 
     private List<Float> embedQuery(String question) {
+        log.debug("Creating query embedding with model {}", embeddingModel);
         EmbedContentConfig config = EmbedContentConfig.builder()
                 .taskType("RETRIEVAL_QUERY")
                 .outputDimensionality(vectorDimensions)
