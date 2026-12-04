@@ -1,0 +1,114 @@
+# AI Agents bootcamp
+
+## Weather LLM agent
+
+The `agents` application exposes a Gemini-powered weather agent that discovers and
+calls the tools provided by `weather_mcp_server` over MCP Server-Sent Events (SSE).
+Start the weather MCP server first, then start the agent:
+
+```bash
+cd weather_mcp_server
+./mvnw spring-boot:run
+```
+
+In another terminal, set a Gemini API key and start the agent:
+
+```bash
+export GOOGLE_API_KEY=your-api-key
+cd agents
+./mvnw spring-boot:run
+```
+
+Ask for a forecast using a city and country (or latitude and longitude):
+
+```bash
+curl --get 'http://localhost:8081/agent/weather' \
+  --data-urlencode 'prompt=What is the forecast for Boston, United States?'
+```
+
+The agent listens on port `8081`; the MCP server listens on port `8080`. Configure
+the MCP SSE URL with `WEATHER_MCP_SERVER_URL` if the server is hosted elsewhere.
+The `/agent/search` endpoint uses Gemini's Google Search grounding:
+
+```bash
+curl --get 'http://localhost:8081/agent/search' \
+  --data-urlencode 'prompt=What are the latest developments in renewable energy?'
+```
+
+The existing `/agent/chat` endpoint remains available for the hello-world agent.
+
+## Local-document RAG
+
+The `agents` application can index PDF, Markdown, and text files from
+`agents/documents` (or `RAG_DOCUMENTS_DIR`) into Qdrant, then answer questions
+using retrieved passages and Gemini. LangChain4j AI Services orchestrate
+retrieval and response generation; Gemini creates embeddings and Qdrant stores
+the vectors. Start a local Qdrant instance:
+
+```mermaid
+flowchart TD
+  subgraph Ingestion["Document ingestion: POST /agent/rag/ingest"]
+    Files["PDF, Markdown, and text files"]
+    Extract["Extract text and split into chunks"]
+    DocEmbeddings["Gemini document embeddings"]
+    Store["QdrantVectorStore replaces source chunks"]
+    Collection[("Qdrant collection")]
+    Files --> Extract --> DocEmbeddings --> Store --> Collection
+  end
+
+  subgraph Question["Question answering"]
+    Ask["Question via /agent/rag/ask or /agent/rag/policy/ask"]
+    Controller["RagController"]
+    Select{"Policy endpoint?"}
+    Assistants["LangChain4j AiServices<br/>selects general or policy assistant"]
+    Retriever["Custom ContentRetriever"]
+    QueryEmbedding["Gemini query embedding"]
+    Search["Qdrant top-K search<br/>policy mode filters category=policy"]
+    Context["Retrieved chunks with source metadata"]
+    Prompt["LangChain4j combines question,<br/>retrieved chunks, and instructions"]
+    Chat["Gemini chat model"]
+    Answer["Answer and source paths returned"]
+    Ask --> Controller --> Select --> Assistants
+    Assistants --> Retriever --> QueryEmbedding --> Search
+    Collection --> Search
+    Search --> Context --> Prompt --> Chat --> Answer
+    Assistants --> Prompt
+  end
+```
+
+Ingestion runs separately from answering. For a question, LangChain4j calls the
+custom retriever; Gemini embeddings and the Qdrant REST integration remain
+application code.
+
+```bash
+docker run --rm -p 6333:6333 -v "$(pwd)/qdrant_storage:/qdrant/storage" qdrant/qdrant
+```
+
+Place documents in the configured documents directory. With Qdrant running and
+`GOOGLE_API_KEY` set, start the `agents` application, then ingest and query:
+
+```bash
+curl -X POST 'http://localhost:8081/agent/rag/ingest'
+curl --get 'http://localhost:8081/agent/rag/ask' \
+  --data-urlencode 'question=What does the documentation say about ...?'
+```
+
+The default Qdrant collection is `agent_documents`; override settings with
+`QDRANT_URL`, `QDRANT_COLLECTION`, and `RAG_DOCUMENTS_DIR`.
+
+### Policy document RAG
+
+Place policy PDFs, Markdown, or text files under `agents/documents/policies`.
+The policy question endpoint searches only documents from that folder; the
+general RAG endpoint continues to search all indexed documents. The included
+sample policies are fictional examples for demonstrating retrieval, not
+official company policies or legal advice.
+
+After adding or changing policy documents, ingest again and ask a policy
+question:
+
+```bash
+curl -X POST 'http://localhost:8081/agent/rag/ingest'
+curl --get 'http://localhost:8081/agent/rag/policy/ask' \
+  --data-urlencode 'question=How soon must a suspected security incident be reported?'
+```
