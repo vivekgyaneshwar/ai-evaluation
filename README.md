@@ -37,6 +37,18 @@ curl --get 'http://localhost:8081/agent/search' \
 
 The existing `/agent/chat` endpoint remains available for the hello-world agent.
 
+## Voice document-RAG agent
+
+The `agents` application serves a voice-enabled document Q&A interface at
+`http://localhost:8081/`. Start Qdrant as described below, then start the app
+with `GOOGLE_API_KEY` set from the `agents` directory using
+`mvn spring-boot:run`. Ingest or re-ingest documents with
+`curl -X POST http://localhost:8081/agent/rag/ingest`, then open the UI.
+Questions use `/agent/rag/ask`; answers and retrieved document sources are
+displayed, and the answer is read aloud. Microphone input requires browser
+permission and Web Speech API support (for example, Chrome or Edge). Typing
+remains available in other browsers.
+
 ## Local-document RAG
 
 The `agents` application can index PDF, Markdown, and text files from
