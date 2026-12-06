@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101522">
-  <title>Echo — Document RAG voice agent</title>
+  <title>Echo — Benefits voice agent</title>
   <style>
     :root {
       color-scheme: dark;
@@ -368,7 +368,7 @@
 <body data-state="ready">
   <div class="app">
     <header>
-      <div class="brand"><span class="brand-mark" aria-hidden="true">e</span> Echo documents</div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">e</span> Echo benefits</div>
       <div class="connection" id="connection" data-state="ready" role="status" aria-live="polite">
         <span class="status-dot" aria-hidden="true"></span>
         <span id="status-text">Ready for questions</span>
@@ -377,9 +377,9 @@
 
     <main>
       <section class="intro" aria-labelledby="page-title">
-        <div class="eyebrow">Your voice-powered document assistant</div>
-        <h1 id="page-title">Ask your docs.<br>Get an answer.</h1>
-        <p class="intro-copy">Ask a question out loud or type it. Echo finds relevant passages in your indexed documents, cites its sources, and reads the answer back to you.</p>
+        <div class="eyebrow">India benefits voice assistant</div>
+        <h1 id="page-title">Ask about your<br>benefits.</h1>
+        <p class="intro-copy">Ask about new-hire benefits, medical insurance, or exit policies. Echo answers from indexed benefits documents, cites its sources, and reads the answer back to you.</p>
 
         <div class="avatar-stage">
           <div class="avatar-glow" aria-hidden="true"></div>
@@ -418,11 +418,11 @@
 
       <section class="chat-card" aria-label="Conversation">
         <div class="chat-heading">
-          <h2>Document Q&amp;A</h2>
-          <p>Answers are grounded in your indexed documents.</p>
+          <h2>Benefits support</h2>
+          <p>Answers are grounded in your indexed benefits policies.</p>
         </div>
         <div class="messages" id="messages" aria-live="polite">
-          <div class="message agent">Hi, I’m Echo. Ask me about your indexed documents and I’ll find relevant passages.</div>
+          <div class="message agent">Hi, I’m Echo. Ask about new-hire benefits, medical insurance, or employee exit policies in India.</div>
         </div>
         <form class="composer" id="question-form">
           <div class="input-row">
@@ -432,7 +432,7 @@
                 <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3m-4 0h8" stroke="currentColor" stroke-linecap="round" stroke-width="1.8"/>
               </svg>
             </button>
-            <input id="question-input" type="text" autocomplete="off" placeholder="Ask about your documents…" aria-label="Your question">
+            <input id="question-input" type="text" autocomplete="off" placeholder="Ask about your benefits…" aria-label="Your question">
             <button class="send-button" id="send-button" type="submit" aria-label="Send question" title="Send question">↑</button>
           </div>
           <p class="composer-note" id="composer-note">Microphone access requires permission. You can always type your question instead.</p>
@@ -440,7 +440,7 @@
       </section>
     </main>
 
-    <footer>Echo uses your browser’s voice features and the app’s document RAG assistant.</footer>
+    <footer>Echo uses your browser’s voice features and answers only from indexed benefits policies. It does not provide legal advice.</footer>
   </div>
 
   <script>
@@ -500,7 +500,7 @@
         const answerMessage = addMessage("Searching your documents…", "agent");
 
         try {
-          const response = await fetch(`/agent/rag/ask?question=${encodeURIComponent(query)}`, {
+          const response = await fetch(`/agent/benefits/ask?question=${encodeURIComponent(query)}`, {
             headers: { Accept: "application/json" }
           });
           if (!response.ok) {

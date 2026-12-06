@@ -23,6 +23,7 @@ class PolicyRagTest {
     void onlyDocumentsUnderPoliciesDirectoryArePolicyDocuments() {
         assertEquals("policy", RagService.categoryForSource("policies/access-control.pdf"));
         assertEquals("policy", RagService.categoryForSource("policies/people/remote-work.pdf"));
+        assertEquals("benefits", RagService.categoryForSource("policies/benefits/new-hire.md"));
         assertEquals("general", RagService.categoryForSource("world-sightseeing-guide.md"));
     }
 
@@ -37,12 +38,32 @@ class PolicyRagTest {
     }
 
     @Test
+    void benefitsPromptUsesOnlyBenefitsExcerptsAndDoesNotInventPolicyTerms() {
+        String prompt = RagService.benefitsSystemInstructions();
+
+        assertTrue(prompt.contains("not legal advice"));
+        assertTrue(prompt.contains("Do not"));
+        assertTrue(prompt.contains("invent eligibility, coverage, costs, deadlines"));
+        assertTrue(prompt.contains("contacting HR"));
+        assertTrue(prompt.contains("[Source: path]"));
+    }
+
+    @Test
     void policySearchFiltersOutNonPolicyDocuments() {
         Map<String, Object> request = QdrantVectorStore.buildQueryRequest(List.of(0.25f), 5, "policy");
 
         assertEquals(Map.of("must", List.of(Map.of(
                 "key", "category",
                 "match", Map.of("value", "policy")))), request.get("filter"));
+    }
+
+    @Test
+    void benefitsSearchFiltersOutOtherPolicyDocuments() {
+        Map<String, Object> request = QdrantVectorStore.buildQueryRequest(List.of(0.25f), 5, "benefits");
+
+        assertEquals(Map.of("must", List.of(Map.of(
+                "key", "category",
+                "match", Map.of("value", "benefits")))), request.get("filter"));
     }
 
     @Test

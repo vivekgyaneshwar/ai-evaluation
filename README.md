@@ -37,17 +37,32 @@ curl --get 'http://localhost:8081/agent/search' \
 
 The existing `/agent/chat` endpoint remains available for the hello-world agent.
 
-## Voice document-RAG agent
+## Benefits voice agent
 
-The `agents` application serves a voice-enabled document Q&A interface at
-`http://localhost:8081/`. Start Qdrant as described below, then start the app
-with `GOOGLE_API_KEY` set from the `agents` directory using
-`mvn spring-boot:run`. Ingest or re-ingest documents with
-`curl -X POST http://localhost:8081/agent/rag/ingest`, then open the UI.
-Questions use `/agent/rag/ask`; answers and retrieved document sources are
-displayed, and the answer is read aloud. Microphone input requires browser
-permission and Web Speech API support (for example, Chrome or Edge). Typing
-remains available in other browsers.
+The `agents` application serves a benefits voice assistant at
+`http://localhost:8081/`. It answers questions about new-hire benefits,
+medical insurance, and employee exit policies using only indexed benefits
+documents. Add approved PDFs, Markdown, or text files to
+`agents/documents/policies/benefits/`, then ingest or re-ingest documents with
+`curl -X POST http://localhost:8081/agent/rag/ingest`. Start Qdrant and the app
+with `GOOGLE_API_KEY` set, then open the UI:
+
+```bash
+cd agents
+export GOOGLE_API_KEY=your-api-key
+bash ./mvnw spring-boot:run
+```
+
+In another terminal, ingest the documents with
+`curl -X POST http://localhost:8081/agent/rag/ingest`. The benefits endpoint
+is `/agent/benefits/ask`; answers include source paths and are read aloud.
+Microphone input requires browser permission and Web Speech API support (for
+example, Chrome or Edge). Typing remains available in other browsers.
+The included pan-India onboarding, medical-insurance, and exit documents are
+draft templates marked NOT APPROVED, with employer-specific placeholders. They
+are for HR/legal review only and do not state actual company benefits or
+entitlements. Replace them with approved policies before production use; the
+agent is instructed to flag draft sources in its answers.
 
 ## Local-document RAG
 
@@ -111,10 +126,11 @@ The default Qdrant collection is `agent_documents`; override settings with
 ### Policy document RAG
 
 Place policy PDFs, Markdown, or text files under `agents/documents/policies`.
-The policy question endpoint searches only documents from that folder; the
-general RAG endpoint continues to search all indexed documents. The included
-sample policies are fictional examples for demonstrating retrieval, not
-official company policies or legal advice.
+The policy question endpoint searches policy documents outside the dedicated
+benefits subfolder; the benefits voice agent searches only
+`agents/documents/policies/benefits/`, and the general RAG endpoint searches all
+indexed documents. The included sample policies are fictional examples for
+demonstrating retrieval, not official company policies or legal advice.
 
 After adding or changing policy documents, ingest again and ask a policy
 question:

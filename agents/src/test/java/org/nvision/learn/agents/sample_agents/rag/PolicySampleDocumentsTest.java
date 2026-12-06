@@ -37,4 +37,23 @@ class PolicySampleDocumentsTest {
             }
         }
     }
+
+    @Test
+    void benefitsTemplatesArePanIndiaDraftsAndNotApprovedPolicies() throws IOException {
+        Path benefitsDirectory = Path.of("documents", "policies", "benefits");
+        List<Path> templates;
+        try (Stream<Path> paths = Files.list(benefitsDirectory)) {
+            templates = paths
+                    .filter(path -> path.getFileName().toString().endsWith(".md"))
+                    .sorted()
+                    .toList();
+        }
+
+        assertEquals(3, templates.size());
+        for (Path template : templates) {
+            String text = Files.readString(template);
+            assertTrue(text.contains("# DRAFT - NOT APPROVED"), template.toString());
+            assertTrue(text.contains("Pan-India"), template.toString());
+        }
+    }
 }
