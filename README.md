@@ -37,6 +37,37 @@ curl --get 'http://localhost:8081/agent/search' \
 
 The existing `/agent/chat` endpoint remains available for the hello-world agent.
 
+## Coordinating specialist agents
+
+The `/agent/core` endpoint is backed by a Google ADK coordinator. It delegates
+weather questions to the weather agent and web research questions to the web
+search agent, then returns the coordinator's response. Questions that need
+both can be handled by consulting both specialists:
+
+```bash
+curl --get 'http://localhost:8081/agent/core' \
+  --data-urlencode 'prompt=What is the weather in Boston, United States, and what outdoor events are happening there this weekend?'
+```
+
+The `/agent/weather` and `/agent/search` endpoints remain available for direct
+access to each specialist.
+
+## LLM call audit
+
+The agents app writes one JSON object per line to `./logs/llm-audit.jsonl` by
+default. Set `LLM_AUDIT_FILE` to change the path. Each HTTP response includes an
+`X-Correlation-ID` header; the same ID groups its ADK agent events, RAG answer,
+and embedding calls in the audit file. A valid UUID supplied in that request
+header is reused; otherwise, the app generates one.
+
+Records include the operation, actor, model, status, duration, user prompts,
+model response text, and relevant context such as retrieved RAG passages and
+ADK tool results. Document-embedding input batches are recorded as context;
+embedding vectors and API keys are not. Static system instructions are not
+stored. Treat the audit file as sensitive data, restrict access, and rotate or
+remove it according to your retention requirements. Audit-write errors fail
+the request rather than silently dropping records.
+
 ## Benefits voice agent
 
 The `agents` application serves a benefits voice assistant at

@@ -15,6 +15,7 @@ import dev.langchain4j.service.Result;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
+import org.nvision.learn.agents.sample_agents.audit.LlmAuditService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -48,20 +49,23 @@ public class RagService {
     private final int topK;
     private final TextChunker chunker;
     private final QdrantVectorStore vectorStore;
+    private final LlmAuditService auditService;
     private volatile Client genAiClient;
     private volatile ChatModel chatModel;
     private volatile RagAssistant generalAssistant;
     private volatile RagAssistant policyAssistant;
     private volatile RagAssistant benefitsAssistant;
+    private final ThreadLocal<List<String>> requestContext = new ThreadLocal<>();
 
     public RagService(
             @Value("${rag.documents.directory:./documents}") String documentsDirectory,
             @Value("${rag.embedding.model:gemini-embedding-001}") String embeddingModel,
             @Value("${rag.embedding.dimensions:768}") int vectorDimensions,
-            @Value("${rag.answer.model:gemini-3.1-flash-lite}") String answerModel,
+            @Value("${rag.answer.model:gemini-4-hydrogen}") String answerModel,
             @Value("${rag.retrieval.top-k:5}") int topK,
             TextChunker chunker,
-            QdrantVectorStore vectorStore) {
+            QdrantVectorStore vectorStore,
+            LlmAuditService auditService) {
         this.documentsDirectory = Path.of(documentsDirectory).toAbsolutePath().normalize();
         this.embeddingModel = embeddingModel;
         this.vectorDimensions = vectorDimensions;
@@ -69,6 +73,7 @@ public class RagService {
         this.topK = topK;
         this.chunker = chunker;
         this.vectorStore = vectorStore;
+        this.auditService = auditService;
     }
 
     public IngestResult ingest() throws IOException {
@@ -142,21 +147,58 @@ public class RagService {
         String answerType = category == null ? "general"
                 : BENEFITS_CATEGORY.equals(category) ? "benefits" : "policy";
         log.info("Starting {} RAG question answering", answerType);
-        Result<String> response = assistant(category).answer(question);
-        String answer = response.content();
-        if (answer == null || answer.isBlank()) {
-            throw new IllegalStateException("LangChain4j returned an empty RAG answer");
-        }
+        String correlationId = auditService.currentCorrelationId();
+        long callStarted = System.nanoTime();
+        List<String> retrievedContext = new ArrayList<>();
+        requestContext.set(retrievedContext);
+        try {
+            Result<String> response;
+            try {
+                response = assistant(category).answer(question);
+            } catch (RuntimeException e) {
+                auditService.record(
+                        correlationId,
+                        "rag_answer",
+                        answerType,
+                        answerModel,
+                        "failure",
+                        elapsedMillis(callStarted),
+                        null,
+                        question,
+                        List.copyOf(retrievedContext),
+                        Map.of("category", answerType),
+                        e.getClass().getSimpleName());
+                throw e;
+            }
+            String answer = response.content();
+            auditService.record(
+                    correlationId,
+                    "rag_answer",
+                    answerType,
+                    answerModel,
+                    "success",
+                    elapsedMillis(callStarted),
+                    answer,
+                    question,
+                    List.copyOf(retrievedContext),
+                    Map.of("category", answerType),
+                    null);
+            if (answer == null || answer.isBlank()) {
+                throw new IllegalStateException("LangChain4j returned an empty RAG answer");
+            }
 
-        if (response.sources().isEmpty()) {
-            throw new IllegalStateException("LangChain4j returned an answer without retrieved sources");
+            if (response.sources().isEmpty()) {
+                throw new IllegalStateException("LangChain4j returned an answer without retrieved sources");
+            }
+            List<String> sources = response.sources().stream()
+                    .map(RagService::sourceFrom)
+                    .distinct()
+                    .toList();
+            log.info("Completed {} RAG question answering with {} source(s)", answerType, sources.size());
+            return new RagAnswer(answer, sources);
+        } finally {
+            requestContext.remove();
         }
-        List<String> sources = response.sources().stream()
-                .map(RagService::sourceFrom)
-                .distinct()
-                .toList();
-        log.info("Completed {} RAG question answering with {} source(s)", answerType, sources.size());
-        return new RagAnswer(answer, sources);
     }
 
     static String categoryForSource(String source) {
@@ -251,9 +293,16 @@ public class RagService {
         log.debug("Retrieved {} RAG passage(s): category={}", matches.size(), category);
 
         return matches.stream()
-                .map(match -> Content.from(TextSegment.from(
-                        "[Source: " + match.source() + "]\n" + match.text(),
-                        new Metadata(Map.of("source", match.source())))))
+                .map(match -> {
+                    String text = "[Source: " + match.source() + "]\n" + match.text();
+                    List<String> capturedContext = requestContext.get();
+                    if (capturedContext != null) {
+                        capturedContext.add(text);
+                    }
+                    return Content.from(TextSegment.from(
+                            text,
+                            new Metadata(Map.of("source", match.source()))));
+                })
                 .toList();
     }
 
@@ -301,16 +350,53 @@ public class RagService {
                     .taskType("RETRIEVAL_DOCUMENT")
                     .outputDimensionality(vectorDimensions)
                     .build();
-            List<ContentEmbedding> embeddings = genAiClient().models
-                    .embedContent(embeddingModel, batch, config)
-                    .embeddings()
-                    .orElseThrow(() -> new IllegalStateException("Gemini returned no document embeddings"));
-            if (embeddings.size() != batch.size()) {
-                throw new IllegalStateException("Gemini returned a different number of embeddings than document chunks");
+            long callStarted = System.nanoTime();
+            List<List<Float>> batchVectors;
+            try {
+                List<ContentEmbedding> embeddings = genAiClient().models
+                        .embedContent(embeddingModel, batch, config)
+                        .embeddings()
+                        .orElseThrow(() -> new IllegalStateException("Gemini returned no document embeddings"));
+                if (embeddings.size() != batch.size()) {
+                    throw new IllegalStateException(
+                            "Gemini returned a different number of embeddings than document chunks");
+                }
+                batchVectors = embeddings.stream().map(this::validateVector).toList();
+            } catch (RuntimeException e) {
+                auditService.record(
+                        auditService.currentCorrelationId(),
+                        "rag_document_embedding",
+                        "rag_ingestion",
+                        embeddingModel,
+                        "failure",
+                        elapsedMillis(callStarted),
+                        null,
+                        null,
+                        batch,
+                        Map.of(
+                                "inputCount", batch.size(),
+                                "vectorDimensions", vectorDimensions,
+                                "taskType", "RETRIEVAL_DOCUMENT"),
+                        e.getClass().getSimpleName());
+                throw e;
             }
-            for (ContentEmbedding embedding : embeddings) {
-                vectors.add(validateVector(embedding));
-            }
+            auditService.record(
+                    auditService.currentCorrelationId(),
+                    "rag_document_embedding",
+                    "rag_ingestion",
+                    embeddingModel,
+                    "success",
+                    elapsedMillis(callStarted),
+                    null,
+                    null,
+                    batch,
+                    Map.of(
+                            "inputCount", batch.size(),
+                            "outputCount", batchVectors.size(),
+                            "vectorDimensions", vectorDimensions,
+                            "taskType", "RETRIEVAL_DOCUMENT"),
+                    null);
+            vectors.addAll(batchVectors);
         }
         return List.copyOf(vectors);
     }
@@ -321,14 +407,50 @@ public class RagService {
                 .taskType("RETRIEVAL_QUERY")
                 .outputDimensionality(vectorDimensions)
                 .build();
-        ContentEmbedding embedding = genAiClient().models
-                .embedContent(embeddingModel, question, config)
-                .embeddings()
-                .orElseThrow(() -> new IllegalStateException("Gemini returned no query embedding"))
-                .stream()
-                .findFirst()
-                .orElseThrow(() -> new IllegalStateException("Gemini returned an empty query embedding"));
-        return validateVector(embedding);
+        String correlationId = auditService.currentCorrelationId();
+        long callStarted = System.nanoTime();
+        List<Float> vector;
+        try {
+            ContentEmbedding embedding = genAiClient().models
+                    .embedContent(embeddingModel, question, config)
+                    .embeddings()
+                    .orElseThrow(() -> new IllegalStateException("Gemini returned no query embedding"))
+                    .stream()
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalStateException("Gemini returned an empty query embedding"));
+            vector = validateVector(embedding);
+        } catch (RuntimeException e) {
+            auditService.record(
+                    correlationId,
+                    "rag_query_embedding",
+                    "rag_retrieval",
+                    embeddingModel,
+                    "failure",
+                    elapsedMillis(callStarted),
+                    null,
+                    question,
+                    List.of(),
+                    Map.of("vectorDimensions", vectorDimensions, "taskType", "RETRIEVAL_QUERY"),
+                    e.getClass().getSimpleName());
+            throw e;
+        }
+        auditService.record(
+                correlationId,
+                "rag_query_embedding",
+                "rag_retrieval",
+                embeddingModel,
+                "success",
+                elapsedMillis(callStarted),
+                null,
+                question,
+                List.of(),
+                Map.of("vectorDimensions", vector.size(), "taskType", "RETRIEVAL_QUERY"),
+                null);
+        return vector;
+    }
+
+    private static long elapsedMillis(long startedAt) {
+        return (System.nanoTime() - startedAt) / 1_000_000;
     }
 
     private List<Float> validateVector(ContentEmbedding embedding) {
